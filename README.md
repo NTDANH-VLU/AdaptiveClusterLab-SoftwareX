@@ -9,7 +9,7 @@ The experimental controller uses tabular Q-learning and a clustering autoencoder
 Python 3.11 was used for the reproducibility checks. Install [uv](https://docs.astral.sh/uv/) and clone this standalone repository:
 
 ```bash
-git clone --branch v1.0.0 https://github.com/NTDANH-VLU/AdaptiveClusterLab-SoftwareX.git
+git clone https://github.com/NTDANH-VLU/AdaptiveClusterLab-SoftwareX.git
 cd AdaptiveClusterLab-SoftwareX
 uv sync --python 3.11 --all-extras --locked
 uv run --all-extras --locked python -m pytest -q
@@ -20,7 +20,7 @@ The synthetic demo needs no external dataset. To install with pip instead of uv,
 
 ## Audited source and reproduction results
 
-The updated `v1.0.0` release contains the audited action-coverage experiment and the reproducibility data. The previous v1.0.0 tag target was moved at the owner's request; the earlier historical code remains accessible by its original commit SHA. The audited paper uses the **updated `v1.0.0` release at commit [`b5187362d1f50b2d9634e7be23383987d3d6f871`](https://github.com/NTDANH-VLU/AdaptiveClusterLab-SoftwareX/tree/b5187362d1f50b2d9634e7be23383987d3d6f871)**, which contains the corrected source and [five-seed evaluation CSVs and checksums](reproducibility/audited-2026-11-17/PROVENANCE.json), validated by [GitHub Actions run 44039942375](https://github.com/NTDANH-VLU/AdaptiveClusterLab-SoftwareX/actions/runs/44039942375). The later `main` commits are documentation and maintenance updates; cite the full commit for exact replication. Do not rely on earlier contents of the retargeted `v1.0.0` tag.
+The updated `v1.0.0` release contains the audited action-coverage experiment and reproducibility data. The audited paper uses the **updated `v1.0.0` release at commit [`b5187362d1f50b2d9634e7be23383987d3d6f871`](https://github.com/NTDANH-VLU/AdaptiveClusterLab-SoftwareX/tree/b5187362d1f50b2d9634e7be23383987d3d6f871)**, which contains the source and [five-seed evaluation CSVs and checksums](reproducibility/audited-2026-11-17/PROVENANCE.json), validated by [GitHub Actions run 44039942375](https://github.com/NTDANH-VLU/AdaptiveClusterLab-SoftwareX/actions/runs/44039942375). Check out that full commit when working with the historical release.
 
 ## Documentation history and audited manuscript
 
@@ -43,6 +43,17 @@ python scripts/reproduce.py electricity --download --cost-mode operation_counts 
 Downloads use upstream public dataset providers; raw datasets and unpublished notebooks are **not** stored in Git. The original datasets may have separate licenses.
 
 Every run saves batch-level results to `results/<dataset>/evaluation.csv`, summaries to `summary.json`, and, after running `python scripts/audit_results.py results/<dataset>/evaluation.csv`, an independent `audit_report.json`. Silhouette reporting separates valid scores from invalid single-cluster outputs (with an explicit degeneracy count), while the legacy penalized score is retained only as a reward diagnostic. The CI workflow `five-seed.yml` reruns all three studies. A stable snapshot of the audited CSVs is stored under `reproducibility/audited-2026-11-17/` in Git, with SHA-256 checksums.
+
+The historical Table 2 K-Means references used a 70/30 train/test split. The Table 3 controller used a 60/20/20 train/validation/test split with a per-partition cap. The two tables describe separate experiments. DAMADICS also used a different preprocessing split for Table 2.
+
+For a direct comparison on the controller's train, validation and test partitions, run the matching benchmark from a checkout that contains `--matched-baselines`:
+
+```bash
+uv run --all-extras --locked python scripts/reproduce.py damadics --download --cost-mode operation_counts --seeds 42 43 44 45 46 --matched-baselines
+uv run --all-extras --locked python scripts/audit_results.py results/damadics/evaluation.csv --against reproducibility/audited-2026-11-17/damadics/evaluation.csv
+```
+
+The first command writes the historical reference protocol and a paired stream benchmark with fixed K-Means, validation-based centroid reuse, and incremental MiniBatchKMeans. `matched_comparison.csv` reports each baseline K separately, the number of valid pairs, and mean Silhouette and DBI on those pairs. The second command compares the new controller decisions and scores with the archived Table 3 inputs. A mismatch returns a nonzero status and writes its audit details. Use `--output-dir` to keep independent runs in separate directories.
 
 ## Methods and limitations
 

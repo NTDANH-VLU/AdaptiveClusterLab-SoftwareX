@@ -121,7 +121,8 @@ def demo(output_dir: Path, quick: bool, cost_mode: str, seeds: list[int]) -> Non
 
 
 def public_data(dataset: str, supplied: Path | None, download: bool,
-                output_dir: Path, quick: bool, cost_mode: str, seeds: list[int]) -> None:
+                output_dir: Path, quick: bool, cost_mode: str, seeds: list[int],
+                matched_baselines: bool = False) -> None:
     raw = REPO / "data" / "raw"
     raw.mkdir(parents=True, exist_ok=True)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -179,26 +180,37 @@ def public_data(dataset: str, supplied: Path | None, download: bool,
         prefix, months, development_months = "damadics", 8, 4
     # Identical command and policy definitions as public-data GitHub CI.
     output = output_dir / "evaluation.csv"
+    seed_args = [str(seed) for seed in (seeds[:1] if quick else seeds)]
+    cap = "80" if quick else {"retail": "160", "damadics": "110", "electricity": "110"}[dataset]
+    batch_args = [
+        "--batch-dir", str(batch_dir), "--prefix", prefix, "--months", str(months),
+        "--development-months", str(development_months), "--seeds", *seed_args,
+    ]
     execute(
         "experiments/controlled/retail_policy_runner.py",
-        "--batch-dir", str(batch_dir), "--prefix", prefix, "--months", str(months),
-        "--development-months", str(development_months),
-        "--seeds", *([str(seeds[0])] if quick else [str(s) for s in seeds]),
+        *batch_args,
         "--episodes", "1" if quick else "5",
         "--ae-epochs", "1" if quick else "2",
         "--update-epochs", "1", "--cost-mode", cost_mode,
-        "--max-per-partition", "80" if quick else {"retail": "160", "damadics": "110", "electricity": "110"}[dataset],
+        "--max-per-partition", cap,
         "--output", str(output),
     )
     metrics_summary(output)
-    if dataset == "electricity":
+    if dataset == "damadics":
         execute(
-            "benchmarks/temporal_retail_baselines.py",
-            "--batch-dir", str(batch_dir), "--prefix", "electricity",
-            "--months", str(months),
-            "--development-months", str(development_months),
-            "--seeds", *([str(seeds[0])] if quick else [str(s) for s in seeds]),
+            "benchmarks/damadics_baselines.py", "--input", str(source),
+            "--seeds", *seed_args, "--output", str(output_dir / "baselines_5seed.csv"),
+        )
+    else:
+        execute(
+            "benchmarks/temporal_retail_baselines.py", *batch_args,
             "--output", str(output_dir / "temporal_baselines.csv"),
+        )
+    if matched_baselines:
+        execute(
+            "benchmarks/temporal_retail_baselines.py", *batch_args,
+            "--matched-cap", cap, "--controller-evaluation", str(output),
+            "--output", str(output_dir / "matched_kmeans.csv"),
         )
 
 
@@ -217,12 +229,20 @@ def main() -> None:
                         default="wall_time", help="Use operation_counts for hardware-independent controller reward; historical results used wall_time")
     parser.add_argument("--quick", action="store_true",
                         help="Smoke-test budget; DO NOT use quick results in a paper")
+    parser.add_argument("--matched-baselines", action="store_true",
+                        help="Also compare K-means and the controller on identical partitions")
+    parser.add_argument("--output-dir", type=Path,
+                        help="Write this run to a separate directory")
     args = parser.parse_args()
-    out = REPO / "results" / args.dataset
+    if args.dataset == "demo" and args.matched_baselines:
+        parser.error("--matched-baselines requires a public dataset")
+    out = args.output_dir.resolve() if args.output_dir else REPO / "results" / args.dataset
     if args.dataset == "demo":
         demo(out, args.quick, args.cost_mode, args.seeds)
     else:
-        public_data(args.dataset, args.input, args.download, out, args.quick, args.cost_mode, args.seeds)
+        local_input = args.input.resolve() if args.input else None
+        public_data(args.dataset, local_input, args.download, out, args.quick,
+                    args.cost_mode, args.seeds, args.matched_baselines)
     print("Reproduction complete. Inspect evaluation.csv and summary.json.", flush=True)
 
 
