@@ -2,9 +2,10 @@
 NOT a reproduction of the author's published Hybrid-RL or CM-HRL models.
 Stable customer-hash split; first 12 months for policy development, last 12 for test.
 """
-import argparse,csv,hashlib,json,time
+import argparse,csv,json,time
 from pathlib import Path
 import numpy as np
+from adaptiveclusterlab.data.partitions import stable_split_indices
 from quality_cost_aba import ACTIONS, PolicyEnvironment,TabularQLearning,fixed_action
 POLICIES=("always_retrain","reuse_when_available","always_update","q_learning","q_learning_gated","q_learning_fixed","q_learning_covered","q_learning_fixed_covered")
 
@@ -15,15 +16,7 @@ def candidates(env, x, policy):
 
 def stable_split(x,ids,seed,max_per_partition=160):
     """Persist customer membership across months; train/validation/test 60/20/20."""
-    h=np.array([int.from_bytes(hashlib.sha256(f"{seed}:{v}".encode()).digest()[:8],"big")/2**64 for v in ids])
-    ranges=(np.where(h<.6)[0],np.where((h>=.6)&(h<.8))[0],np.where(h>=.8)[0])
-    rng=np.random.default_rng(seed);result=[]
-    for idx in ranges:
-        if len(idx)>max_per_partition:
-            idx=np.sort(rng.choice(idx,size=max_per_partition,replace=False))
-        if len(idx)<16:raise ValueError("Too few distinct customers in split")
-        result.append(x[idx])
-    return result
+    return [x[indices] for indices in stable_split_indices(ids, seed, max_per_partition)]
 
 def load(directory,seed,months=24,max_per_partition=160,prefix="retail"):
     ps=sorted(Path(directory).glob(f"{prefix}_*.npz"))

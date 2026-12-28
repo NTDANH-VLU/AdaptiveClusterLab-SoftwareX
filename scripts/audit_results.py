@@ -59,10 +59,62 @@ def summarize(rows):
     return results
 
 
+def compare_to_archive(observed, archived):
+    """Check paper-run decisions and metrics without comparing machine timings."""
+    keys = ("seed", "month", "method")
+    exact = ("n_train", "n_validation", "n_test", "k", "latent_dim", "operation",
+             "count_ae_full", "count_ae_updates", "test_degenerate",
+             "q_action_visit_count", "q_coverage_fallback")
+    metrics = ("test_silhouette_valid", "test_dbi")
+    tolerance = 1e-6
+
+    def index(rows):
+        indexed = {}
+        for row in rows:
+            key = tuple(row[field] for field in keys)
+            if key in indexed:
+                raise ValueError(f"Duplicate evaluation: {key}")
+            indexed[key] = row
+        if not indexed:
+            raise ValueError("An evaluation CSV is empty")
+        return indexed
+
+    actual, expected = index(observed), index(archived)
+    missing = [{"case": key, "reason": "missing from new run"}
+               for key in sorted(expected.keys() - actual.keys())]
+    extra = [{"case": key, "reason": "missing from archive"}
+             for key in sorted(actual.keys() - expected.keys())]
+    mismatches = missing + extra
+    wrong = set()
+    for key in sorted(actual.keys() & expected.keys()):
+        for field in (*exact, *metrics):
+            left, right = actual[key][field], expected[key][field]
+            if field in metrics:
+                a, b = (float(value) if value else math.nan for value in (left, right))
+                same = (math.isnan(a) and math.isnan(b)) or math.isclose(
+                    a, b, rel_tol=0, abs_tol=tolerance)
+            else:
+                same = left.lower() == right.lower()
+            if not same:
+                wrong.add(key)
+                mismatches.append({"case": key, "field": field, "run": left, "archive": right})
+    return {
+        "passed": not mismatches,
+        "run_cases": len(actual),
+        "archive_cases": len(expected),
+        "common_cases_with_differences": len(wrong),
+        "n_differences": len(mismatches),
+        "absolute_metric_tolerance": tolerance,
+        "examples": mismatches[:20],
+    }
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("evaluation_csv", type=Path)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--against", type=Path,
+                        help="Compare batch decisions and scores with a pinned evaluation CSV")
     args = parser.parse_args()
     with args.evaluation_csv.open(encoding="utf-8", newline="") as f:
         rows = list(csv.DictReader(f))
@@ -74,9 +126,18 @@ def main():
               "latent_dim","count_ae_full","count_ae_updates","operation"}
     assert needed.issubset(rows[0]), f"Missing audit fields: {needed-set(rows[0])}"
     result = {"source": str(args.evaluation_csv), "methods": summarize(rows)}
+    if args.against:
+        with args.against.open(encoding="utf-8", newline="") as f:
+            result["archive_comparison"] = compare_to_archive(rows, csv.DictReader(f))
+        result["archive_comparison"]["archive"] = str(args.against)
     output = args.output or args.evaluation_csv.with_name("audit_report.json")
     output.write_text(json.dumps(result, indent=2, allow_nan=False), encoding="utf-8")
     print(json.dumps(result["methods"], indent=2, allow_nan=False))
+    if args.against:
+        comparison = result["archive_comparison"]
+        print(json.dumps(comparison, indent=2))
+        if not comparison["passed"]:
+            raise SystemExit(1)
 
 
 if __name__ == "__main__":
